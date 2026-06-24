@@ -6,43 +6,34 @@
 ![Airflow](https://img.shields.io/badge/Apache%20Airflow-3-017CEE)
 ![Tests](https://img.shields.io/badge/tests-passing-brightgreen)
 
-**What this is, in one sentence:** an automated pipeline that takes 765 James Webb
-Space Telescope images, has a locally-run AI model read each image's description and
-sort it into a category, and loads the organized results into an analytics database —
-with automatic quality checks that stop the pipeline if anything looks wrong.
+An automated pipeline that takes 765 James Webb Space Telescope images, has a
+**locally-run AI model** read each image's description and sort it into a category,
+and loads the organized results into an analytics database — with **data-quality
+checks that fail the pipeline if anything looks wrong**.
 
-**Why it matters:** this is the day-to-day shape of work behind a public science
-archive like [MAST](https://archive.stsci.edu/) — reliable ingestion, enrichment, and
-serving of scientific data. It demonstrates the core skills hands-on: **PostgreSQL,
-Greenplum (MPP), Apache Airflow, Python, SQL performance tuning, and data-quality
-monitoring** — deliberately at small scale so the *engineering* is the point, not the
-data volume.
-
-> Built on real JWST imagery metadata from NASA's public Flickr archive. The AI
-> labeling runs **entirely on a local machine** (no cloud, no API keys).
+It mirrors the day-to-day work behind a public science archive like
+[MAST](https://archive.stsci.edu/): reliable ingestion, enrichment, and serving of
+scientific data. Hands-on with **PostgreSQL, Greenplum (MPP), Apache Airflow, Python,
+SQL performance tuning, and data-quality monitoring** — deliberately small-scale so the
+*engineering* is the point. The AI labeling runs entirely on a local machine (no cloud,
+no API keys).
 
 ---
 
 ## Results at a glance
 
-| | |
-|---|---|
-| **Images processed** | 765 (filtered from ~4,300 to real space imagery only) |
-| **Labeled by** | self-hosted Gemma model, reading text descriptions |
-| **Avg. confidence** | 0.97 · only 5 rows flagged low-confidence |
-| **Data-quality checks** | 4/4 passing (row parity, no-nulls, valid-category, no-orphans) |
-| **Pipeline** | 3 Airflow DAGs, fully idempotent, runs end-to-end |
+| | | | |
+|---|---|---|---|
+| **765** images | **0.97** avg confidence | **4/4** quality checks pass | **3** idempotent Airflow DAGs |
 
-**Category distribution the pipeline produced** (replaces an earlier, messier
-11-category scheme — see [The labeling story](#the-labeling-story-why-an-llm)):
+The AI reads each image's text description and assigns one of five categories —
+replacing an earlier, messier 11-category scheme:
 
-| Category | Count | Share |
-|---|---:|---:|
-| galaxy | 251 | 32.8% |
-| other | 247 | 32.3% |
-| solar_system | 119 | 15.6% |
-| nebula | 116 | 15.2% |
-| star_or_cluster | 32 | 4.2% |
+![Example classifications](assets/classification_examples.png)
+
+| galaxy | other | solar_system | nebula | star_or_cluster |
+|---:|---:|---:|---:|---:|
+| 251 (32.8%) | 247 (32.3%) | 119 (15.6%) | 116 (15.2%) | 32 (4.2%) |
 
 ---
 
@@ -50,46 +41,28 @@ data volume.
 
 ```mermaid
 flowchart LR
-    subgraph SRC["Source (read-only)"]
-        DUCK[("DuckDB extract<br/>765 photos + descriptions")]
+    DUCK[("DuckDB extract<br/>765 photos + text")]
+    subgraph AF["Apache Airflow — 3 DAGs"]
+        D1["seed_postgres"] --> D2["llm_label"] --> D3["warehouse_load"]
     end
-
-    subgraph AF["Apache Airflow (Astro) — 3 DAGs"]
-        D1["jwst_seed_postgres"]
-        D2["jwst_llm_label"]
-        D3["jwst_warehouse_load"]
-    end
-
-    subgraph OLTP["PostgreSQL — operational store"]
+    OLLAMA["Self-hosted Gemma<br/>(Ollama, text-only)"]
+    subgraph OLTP["PostgreSQL — operational"]
         RP[("raw.photos")]
         RL[("raw.photo_labels")]
     end
-
-    subgraph WH["Warehouse — Postgres (default) or Greenplum MPP"]
-        PC[("mart.photo_classification")]
-        LD[("mart.label_distribution")]
-        DQ[("mart.dq_results")]
+    subgraph WH["Warehouse — Postgres or Greenplum MPP"]
+        PC[("photo_classification")]
+        DQ[("dq_results")]
     end
-
-    OLLAMA["Self-hosted Gemma<br/>(Ollama, text-only)"]
-
-    DUCK --> D1 --> RP
-    D2 -->|reads title+description| OLLAMA
-    OLLAMA -->|category + confidence| RL
-    RP --> D2
-    D3 --> PC --> LD
-    D3 -->|quality gate, fails DAG on violation| DQ
+    DUCK --> D1 --> RP --> D2
+    D2 <-->|title+description → category| OLLAMA
+    D2 --> RL
+    D3 --> PC
+    D3 -->|quality gate, fails on violation| DQ
 ```
 
-**The flow:** extract into an operational store → enrich with an AI label →
-transform into a query-optimized warehouse, with a data-quality gate at the end.
-This is the **ELT** pattern (extract, load, transform) used across modern data
-platforms.
-
-```mermaid
-flowchart LR
-    A["seed_postgres<br/><i>load source data</i>"] --> B["llm_label<br/><i>AI categorization</i>"] --> C["warehouse_load<br/><i>ELT + quality checks</i>"]
-```
+Extract into an operational store → enrich with an AI label → transform into a
+query-optimized warehouse, with a data-quality gate at the end — the **ELT** pattern.
 
 ---
 
@@ -97,91 +70,66 @@ flowchart LR
 
 | Skill | In this repo |
 |---|---|
-| **PostgreSQL** | operational `raw.*` schema + default `mart.*` warehouse — [`sql/01_raw_schema.sql`](sql/01_raw_schema.sql), [`include/pg.py`](include/pg.py) |
-| **Greenplum / MPP** | `DISTRIBUTED BY (photo_id)` across 4 segments — [`sql/02_mart_schema.sql`](sql/02_mart_schema.sql); see [Greenplum section](#optional-run-the-warehouse-on-greenplum-mpp) |
-| **Apache Airflow** | 3 DAGs with task dependencies, idempotent re-runs — [`dags/`](dags/) |
-| **Python** | connection/dialect layer + async LLM batching — [`include/llm_label.py`](include/llm_label.py) |
+| **PostgreSQL** | operational `raw.*` + `mart.*` warehouse — [`sql/01_raw_schema.sql`](sql/01_raw_schema.sql), [`include/pg.py`](include/pg.py) |
+| **Greenplum / MPP** | `DISTRIBUTED BY (photo_id)` across 4 segments — [`sql/02_mart_schema.sql`](sql/02_mart_schema.sql) |
+| **Apache Airflow** | 3 DAGs, task dependencies, idempotent re-runs — [`dags/`](dags/) |
+| **Python** | dialect layer + async LLM batching — [`include/llm_label.py`](include/llm_label.py) |
 | **SQL performance tuning** | before/after `EXPLAIN ANALYZE` + index — [`sql/tuning/`](sql/tuning/) |
-| **Data quality & observability** | checks that write an audit trail and **fail the DAG** on violation — [`include/dq_checks.py`](include/dq_checks.py) |
-| **Pipeline design at scale** | OLTP→warehouse separation, swappable warehouse target — [`dags/jwst_warehouse_load.py`](dags/jwst_warehouse_load.py) |
+| **Data quality & observability** | checks that audit-log and **fail the DAG** — [`include/dq_checks.py`](include/dq_checks.py) |
 
 ---
 
 ## Quickstart
 
 **Prerequisites:** Docker · [Astro CLI](https://www.astronomer.io/docs/astro/cli/install-cli) ·
-[Ollama](https://ollama.com) with `gemma4:e2b` pulled (`ollama pull gemma4:e2b`).
+[Ollama](https://ollama.com) with `gemma4:e2b` (`ollama pull gemma4:e2b`).
 
 ```bash
-cp .env.example .env            # defaults work out of the box
-
+cp .env.example .env
 docker compose up -d            # PostgreSQL on :5432
-astro dev start                 # prints the Airflow UI URL (Astro reverse-proxy port)
+astro dev start                 # prints the Airflow UI URL
 
-# DAGs ship paused; unpause then trigger in order (or toggle them on in the UI):
+# DAGs ship paused — unpause then trigger in order (or use the UI):
 for d in jwst_seed_postgres jwst_llm_label jwst_warehouse_load; do
   astro dev run dags unpause "$d"
 done
 astro dev run dags trigger jwst_seed_postgres    # ~765 rows -> raw.photos
 astro dev run dags trigger jwst_llm_label        # local Gemma labels them (~50s/row)
 astro dev run dags trigger jwst_warehouse_load   # ELT + data-quality checks
-```
 
-**See the results:**
-
-```bash
+# See the results:
 psql -h localhost -p 5432 -U jwst -d jwst -c \
   "SELECT label, n, pct FROM mart.label_distribution ORDER BY n DESC;"
-psql -h localhost -p 5432 -U jwst -d jwst -c \
-  "SELECT check_name, passed FROM mart.dq_results ORDER BY ts DESC LIMIT 4;"
-```
-
-```bash
-pytest tests/      # pure-Python data-quality + LLM-parsing logic, no DB/model needed
+pytest tests/                   # pure-Python logic, no DB/model needed
 ```
 
 ---
 
-## How it works & why — the senior-level detail
+## Design notes — the senior-level detail
 
-Three design choices that are worth understanding, in plain language.
+**Operational vs. warehouse, on purpose.** `raw.*` is an OLTP store tuned for *writing*
+rows as data arrives; `mart.*` is a warehouse tuned for *reading and aggregating*.
+Separating them keeps ingestion and analytics from contending, and lets the warehouse
+be rebuilt without touching the source of truth. The warehouse load is
+truncate-and-reload and idempotent — re-running any DAG is always safe.
 
-### 1. Two databases on purpose: operational (`raw`) vs. warehouse (`mart`)
+**Greenplum MPP.** An MPP engine splits one logical table across many *segments* so
+queries run in parallel; the *distribution key* (`DISTRIBUTED BY (photo_id)`) decides
+which segment each row lands on. The pipeline is target-agnostic — the same DAG writes
+to Postgres or Greenplum, chosen by one env var, with the dialect difference isolated
+to a single template token.
 
-`raw.*` is an **OLTP** store — tuned for *writing* individual rows as data arrives.
-`mart.*` is the **warehouse** — tuned for *reading and aggregating*, holding a
-denormalized, query-friendly copy. Separating them means ingestion and analytics
-don't contend for the same tables, and the warehouse can be rebuilt without touching
-the source of truth. The warehouse load is **truncate-and-reload and idempotent** —
-re-running any DAG is always safe.
+**Data quality as a first-class step.** The final task runs four checks (row-count
+parity between stores, no NULL labels, every category in the allowed set, no orphans),
+writes every result to an audit table, and **raises to fail the DAG** on any violation —
+turning a silent data problem into a visible incident. The check logic is pure Python
+and unit-tested without a database.
 
-### 2. Greenplum MPP and `DISTRIBUTED BY`
-
-A normal database keeps a table on one machine. An **MPP** ("massively parallel
-processing") engine like Greenplum splits one logical table across many **segments**,
-each holding a slice of the rows, so queries run on all slices in parallel. The
-**distribution key** decides which row lands on which segment — here `DISTRIBUTED BY
-(photo_id)`. The pipeline is **warehouse-target-agnostic**: the same DAG code writes
-to either Postgres or Greenplum, chosen by one env var, with the dialect difference
-isolated to a single template token.
-
-### 3. Data quality as a first-class step
-
-The final task runs four checks (row-count parity between operational and warehouse
-stores, no NULL labels, every category within the allowed set, no orphaned rows),
-**writes every result to an audit table** (`mart.dq_results`), and **raises to fail the
-DAG** on any violation — turning a silent data problem into a visible, alertable
-incident. The check logic is pure Python and unit-tested independently of any database.
-
-### The labeling story (why an LLM)
-
-An earlier iteration labeled images with hand-written tag rules, which produced ~11
-overlapping, lopsided categories dominated by an "unclassified" bucket. This version
-asks a **small self-hosted language model** to read each image's title + description
-and pick exactly one of five clean categories, constrained by a tool-call schema with
-a JSON-parsing fallback so it never crashes the batch and never emits an off-list
-label. The result is the tidy 5-category distribution shown above — at 0.97 average
-confidence.
+**Why an LLM for labels.** An earlier version used hand-written tag rules that produced
+~11 lopsided, overlapping categories. This version has a small self-hosted model read
+each image's title + description and pick one of five clean categories, constrained by a
+tool-call schema with a JSON fallback so it never crashes the batch or emits an off-list
+label — yielding the tidy distribution above at 0.97 average confidence.
 
 ### Optional: run the warehouse on Greenplum MPP
 
@@ -192,31 +140,23 @@ psql -h localhost -p 5433 -U gpadmin -d postgres -c \
   "SELECT gp_segment_id, count(*) FROM mart.photo_classification GROUP BY 1;"
 ```
 
-The image is multi-arch (runs natively on Apple Silicon, no emulation) and
-pre-initializes a 4-segment cluster, so the query above shows the fact table's rows
-spread across segments — real MPP distribution by `photo_id`.
+The multi-arch image runs natively on Apple Silicon and pre-initializes a 4-segment
+cluster, so the query shows rows spread across segments — real MPP distribution.
 
 ---
 
-## Repository layout
+## Layout & scope
 
 ```
-dags/    jwst_seed_postgres · jwst_llm_label · jwst_warehouse_load
+dags/    seed_postgres · llm_label · warehouse_load
 include/ db.py (DuckDB source) · pg.py (engines/dialect) · llm_label.py · dq_checks.py
-sql/     01_raw_schema · 02_mart_schema · 03_marts · tuning/ (EXPLAIN ANALYZE)
+sql/     01_raw_schema · 02_mart_schema · 03_marts · tuning/
 tests/   test_dq_checks · test_llm_label
 ```
 
-A few engineering details worth noting: the DAGs run inside an Airflow container while
-Postgres/Greenplum/Ollama run on the host (reached via `host.docker.internal`);
-connection details come from environment variables; the source DuckDB is copied into
-`include/` (Astro only mounts that path); and the image files themselves are **not**
-duplicated — `include/images` is a symlink, and the labeler is text-only so it never
-needs the pixels.
-
-## Scope
-
-Intentionally focused on **data engineering**. A prior version of this dataset included
-ResNet/XGBoost image classifiers and embeddings; those were dropped here so the project
-stays a clean, readable demonstration of pipeline, database, and orchestration skills
-rather than an ML project.
+DAGs run inside an Airflow container while Postgres/Greenplum/Ollama run on the host
+(via `host.docker.internal`); connection details come from env vars; image files are
+**not** duplicated (`include/images` is a symlink — the labeler is text-only).
+Intentionally focused on data engineering: a prior version's ResNet/XGBoost image
+classifiers were dropped to keep this a clean demonstration of pipeline, database, and
+orchestration skills.
