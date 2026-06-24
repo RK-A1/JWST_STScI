@@ -104,7 +104,7 @@ pytest tests/                   # pure-Python logic, no DB/model needed
 
 ---
 
-## Design notes — the senior-level detail
+## Design notes
 
 **Operational vs. warehouse, on purpose.** `raw.*` is an OLTP store tuned for *writing*
 rows as data arrives; `mart.*` is a warehouse tuned for *reading and aggregating*.
