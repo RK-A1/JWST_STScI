@@ -26,10 +26,9 @@ no API keys).
 |---|---|---|---|
 | **765** images | **0.97** avg confidence | **4/4** quality checks pass | **3** idempotent Airflow DAGs |
 
-The AI reads each image's text description and assigns one of five categories —
-replacing an earlier, messier 11-category scheme:
+The AI reads each image's text description and assigns one of five categories:
 
-![Example classifications](assets/classification_examples.png)
+![Example classifications — a quoted description excerpt and the category the model assigned](assets/classification_examples.png)
 
 | galaxy | other | solar_system | nebula | star_or_cluster |
 |---:|---:|---:|---:|---:|
@@ -125,11 +124,11 @@ writes every result to an audit table, and **raises to fail the DAG** on any vio
 turning a silent data problem into a visible incident. The check logic is pure Python
 and unit-tested without a database.
 
-**Why an LLM for labels.** An earlier version used hand-written tag rules that produced
-~11 lopsided, overlapping categories. This version has a small self-hosted model read
-each image's title + description and pick one of five clean categories, constrained by a
-tool-call schema with a JSON fallback so it never crashes the batch or emits an off-list
-label — yielding the tidy distribution above at 0.97 average confidence.
+**Why an LLM for labels.** A small self-hosted model reads each image's title +
+description and picks one of five categories, constrained by a tool-call schema with a
+JSON fallback so it never crashes the batch or emits an off-list label. Using the text
+description rather than the pixels keeps labeling fast and fully local — and yields the
+tidy distribution above at 0.97 average confidence.
 
 ### Optional: run the warehouse on Greenplum MPP
 
@@ -157,6 +156,5 @@ tests/   test_dq_checks · test_llm_label
 DAGs run inside an Airflow container while Postgres/Greenplum/Ollama run on the host
 (via `host.docker.internal`); connection details come from env vars; image files are
 **not** duplicated (`include/images` is a symlink — the labeler is text-only).
-Intentionally focused on data engineering: a prior version's ResNet/XGBoost image
-classifiers were dropped to keep this a clean demonstration of pipeline, database, and
-orchestration skills.
+Intentionally focused on data engineering — pipeline, database, and orchestration — over
+modeling.
