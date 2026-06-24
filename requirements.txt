@@ -1,0 +1,20 @@
+# Astro Runtime includes core Airflow + provider packages:
+# https://www.astronomer.io/docs/astro/runtime-image-architecture#provider-packages
+
+# Postgres / Greenplum connectivity (Greenplum speaks the Postgres wire protocol).
+# psycopg2 (not 3): it's what Astro Runtime / the Airflow postgres provider ships,
+# and the only psycopg dialect SQLAlchemy 1.4.54 (pinned by the runtime) supports.
+psycopg2-binary>=2.9
+# NOTE: do NOT pin sqlalchemy — the runtime pins it (==1.4.54). Our code uses the
+# 2.0-style API via create_engine(future=True), which 1.4 fully supports.
+
+# Source data lives in a copied DuckDB file (read-only)
+duckdb>=1.2
+
+# Self-hosted LLM labeling via Ollama
+ollama>=0.4
+
+# Env loading
+python-dotenv>=1.0
+
+astro-run-dag # Needed for the `astro run` command. Removed before a deploy.

@@ -1,0 +1,49 @@
+# Warehouse infrastructure for JWST_STScI.
+#
+#   Default:   just Postgres (the OLTP store AND, by default, the warehouse).
+#                docker compose up -d
+#
+#   Optional:  add a Greenplum MPP warehouse (4 segments) on :5433.
+#                docker compose --profile greenplum up -d
+#              The andruche/greenplum image is multi-arch (runs natively on
+#              Apple Silicon — no emulation) and pre-initializes the cluster so
+#              it starts in seconds. The 4-segment variant means `gp_segment_id`
+#              actually shows data distributed across multiple segments. It is
+#              gated behind a compose profile so the default path never needs it.
+#              NOTE: this image connects as user `gpadmin` (no password), db
+#              `postgres` — those defaults are reflected in airflow_settings.yaml
+#              and .env.example. It does NOT honor POSTGRES_* env vars.
+#
+# Airflow itself runs separately under the Astro CLI (`astro dev start`) and
+# reaches these containers via host.docker.internal (see airflow_settings.yaml).
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: jwst_postgres
+    environment:
+      POSTGRES_USER: jwst
+      POSTGRES_PASSWORD: jwst
+      POSTGRES_DB: jwst
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jwst"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  greenplum:
+    # Greenplum 7, 4 primary segments in one container (coordinator + segments).
+    # Multi-arch image — pulls the arm64 build on Apple Silicon. Connects as
+    # gpadmin / no password / db `postgres`. Only started with `--profile greenplum`.
+    image: andruche/greenplum:7-4seg
+    container_name: jwst_greenplum
+    profiles: ["greenplum"]
+    ports:
+      - "5433:5432"     # expose GP's 5432 on host 5433 to avoid clashing with Postgres
+
+volumes:
+  pgdata:

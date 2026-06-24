@@ -1,0 +1,11 @@
+# Astro CLI loads this on `astro dev start`.
+#
+# NOTE: this project does NOT use Airflow Connections for the databases. This
+# Airflow runtime downgrades a `postgres` conn type to `generic` (the postgres
+# provider's UI hook needs flask_appbuilder, which isn't installed) and drops the
+# host/port/login fields. So the DAGs read connection details from PG_*/GP_* env
+# vars in .env instead — simpler and reliable. See include/pg.py.
+airflow:
+  connections: []
+  pools: []
+  variables: []
